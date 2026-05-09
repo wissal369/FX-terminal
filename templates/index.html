@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FX Terminal — Dukascopy Live Feed</title>
+
+  <!-- Google Fonts -->
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Cabinet+Grotesk:wght@400;500;700;800&display=swap" rel="stylesheet">
+
+  <!-- External Libraries (CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-financial@0.2.1/dist/chartjs-chart-financial.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/luxon@3.4.4/build/global/luxon.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-luxon@1.3.1/dist/chartjs-adapter-luxon.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
+
+  <!-- App Stylesheet -->
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
+</head>
+<body>
+<div class="layout">
+
+  <!-- Top bar -->
+  <div class="topbar">
+    <div class="brand">
+      <div class="brand-mark">FX</div>
+      <div class="brand-text">
+        <h1>FX Terminal</h1>
+        <p>Dukascopy Historical Feed</p>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <div class="live-badge"><div class="live-dot"></div>LIVE FEED</div>
+      <span style="font-family:var(--mono);font-size:10px;color:var(--dim)" id="clockDisplay"></span>
+    </div>
+  </div>
+
+  <!-- Control strip -->
+  <div class="control-strip">
+    <div class="ctrl-group">
+      <span class="ctrl-label">Pair</span>
+      <select id="pair">
+        {% for p in pairs %}
+        <option value="{{ p }}">{{ p[:3] }}/{{ p[3:] }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="ctrl-sep"></div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">Date</span>
+      <input type="date" id="date">
+    </div>
+    <div class="ctrl-sep"></div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">Hour UTC</span>
+      <select id="hour">
+        {% for h in range(0, 24) %}
+        <option value="{{ '%02d'|format(h) }}" {% if h == 12 %}selected{% endif %}>{{ '%02d'|format(h) }}:00</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="ctrl-sep"></div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">Timeframe</span>
+      <div class="tf-pills">
+        <button class="tf-pill active" data-tf="1"  onclick="setTf(1,this)">1m</button>
+        <button class="tf-pill"        data-tf="5"  onclick="setTf(5,this)">5m</button>
+        <button class="tf-pill"        data-tf="15" onclick="setTf(15,this)">15m</button>
+        <button class="tf-pill"        data-tf="30" onclick="setTf(30,this)">30m</button>
+      </div>
+    </div>
+    <div style="flex:1"></div>
+    <button class="btn-reset" onclick="resetZoom()" title="Reset chart zoom">⟳ Reset</button>
+    <button class="btn-load" id="loadBtn" onclick="loadData()">▶ Load Data</button>
+  </div>
+
+  <!-- Metrics -->
+  <div class="metrics">
+    <div class="mc"><div class="ml">Open</div><div class="mv" id="mO">—</div></div>
+    <div class="mc"><div class="ml">High</div><div class="mv up" id="mH">—</div></div>
+    <div class="mc"><div class="ml">Low</div><div class="mv dn" id="mL">—</div></div>
+    <div class="mc"><div class="ml">Close</div><div class="mv" id="mC">—</div><div class="mv-sub" id="mCsub"></div></div>
+    <div class="mc"><div class="ml">Change</div><div class="mv" id="mChg">—</div></div>
+    <div class="mc"><div class="ml">Candles</div><div class="mv" id="mCount">—</div></div>
+    <div class="mc"><div class="ml">Total Volume</div><div class="mv" id="mVol">—</div></div>
+    <div class="mc"><div class="ml">Avg Spread</div><div class="mv" id="mSpread">—</div></div>
+    <div class="mc"><div class="ml">Bull / Bear</div><div class="mv" id="mRatio">—</div></div>
+    <div class="mc"><div class="ml">Volatility</div><div class="mv" id="mVol2">—</div></div>
+  </div>
+
+  <!-- Main chart + side panel -->
+  <div class="charts-row">
+    <div class="chart-card">
+      <div class="chart-head">
+        <div>
+          <div class="chart-title" id="chartSub">SELECT DATA TO LOAD</div>
+          <div class="chart-pair" id="chartPair">—/—</div>
+        </div>
+        <div class="legend-row">
+          <div class="leg"><div class="leg-dot" style="background:var(--up)"></div>Bullish</div>
+          <div class="leg"><div class="leg-dot" style="background:var(--dn)"></div>Bearish</div>
+        </div>
+      </div>
+      <div class="chart-body" style="height:360px;position:relative">
+        <canvas id="cc"></canvas>
+      </div>
+    </div>
+
+    <div class="side-panel">
+      <div class="mini-stat">
+        <div class="mini-label">Bull strength</div>
+        <div class="mini-val" id="sBullPct">—</div>
+        <div class="mini-bar-wrap"><div class="mini-bar" id="sBullBar" style="width:0%"></div></div>
+        <div class="mini-sub" id="sBullSub">— candles bullish</div>
+      </div>
+      <div class="mini-stat">
+        <div class="mini-label">Price range</div>
+        <div class="mini-val" id="sRange">—</div>
+        <div class="mini-sub" id="sRangeSub">High − Low spread</div>
+      </div>
+      <div class="mini-stat">
+        <div class="mini-label">Peak volume</div>
+        <div class="mini-val" id="sPeakVol">—</div>
+        <div class="mini-sub" id="sPeakTime">—</div>
+      </div>
+      <div class="mini-stat">
+        <div class="mini-label">Avg candle body</div>
+        <div class="mini-val" id="sBody">—</div>
+        <div class="mini-sub">pip movement / candle</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Volume chart -->
+  <div class="vol-card">
+    <div class="chart-head">
+      <div class="chart-title">VOLUME PER BAR</div>
+      <div class="tab-row">
+        <button class="vtab active" onclick="switchVol('bar',this)">Bar</button>
+        <button class="vtab" onclick="switchVol('line',this)">Line</button>
+        <button class="vtab" onclick="switchVol('area',this)">Area</button>
+      </div>
+    </div>
+    <div class="chart-body" style="height:120px;position:relative">
+      <canvas id="vc"></canvas>
+    </div>
+  </div>
+
+  <!-- Table section -->
+  <div class="section-bar">
+    <div>
+      <span class="section-title">OHLCV Data</span>
+      <span class="section-count" id="rowCount"></span>
+    </div>
+    <div class="dl-row">
+      <button class="btn-dl" id="dlCsv" onclick="downloadFile('csv')" disabled>
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
+          <path d="M8 11L4 7h2.5V2h3v5H12L8 11zm-5 3h10v-1.5H3V14z"/>
+        </svg>
+        Export CSV
+      </button>
+      <button class="btn-dl" id="dlJson" onclick="downloadFile('json')" disabled>
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
+          <path d="M8 11L4 7h2.5V2h3v5H12L8 11zm-5 3h10v-1.5H3V14z"/>
+        </svg>
+        Export JSON
+      </button>
+    </div>
+  </div>
+
+  <div class="table-wrap">
+    <div class="table-scroll">
+      <div class="empty" id="tableEmpty">
+        <div class="empty-icon">📊</div>
+        Select a currency pair, date, and hour — then click <strong>Load Data</strong>.
+      </div>
+      <table id="dataTable" style="display:none">
+        <thead>
+          <tr>
+            <th>UTC Time</th><th>Open</th><th>High</th><th>Low</th>
+            <th>Close</th><th>Change</th><th>Volume</th><th>Spread (pips)</th><th>Direction</th>
+          </tr>
+        </thead>
+        <tbody id="tableBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="statusbar" id="status">
+    <span>Select a pair, date, and hour — then click Load.</span>
+  </div>
+
+</div>
+
+<!-- App JavaScript -->
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+</body>
+</html>
